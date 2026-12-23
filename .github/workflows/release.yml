@@ -223,22 +223,31 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ needs.draft-release.outputs.tag }}
+          PLATFORM: ${{ matrix.name }}
         run: |
-          test "$(gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)" = true
           find build -type f \( -name '*.dmg' -o -name '*-setup-*.exe' \
-            -o -name '*.deb' -o -name '*.tar.gz' -o -name install.sh -o -name install.ps1 \) -print0 |
+            -o -name '*.deb' -o -name '*.tar.gz' \) -print0 |
           while IFS= read -r -d '' file; do
-            gh release upload "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" "$file" --clobber
+            bash scripts/upload-release-assets.sh "$file"
           done
+          # The same install.sh serves Linux and macOS. Give each shared
+          # script one uploader so parallel jobs cannot replace it at once.
+          case "$PLATFORM" in
+            Linux) bash scripts/upload-release-assets.sh build/linux-amd64/install.sh ;;
+            Windows) bash scripts/upload-release-assets.sh build/windows-amd64/install.ps1 ;;
+          esac
           find build -type f -name 'update-*.json' -print0 |
           while IFS= read -r -d '' file; do
-            gh release upload "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" "$file" --clobber
+            bash scripts/upload-release-assets.sh "$file"
           done
 
   checksums:
     needs: [draft-release, build]
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.draft-release.outputs.tag }}
       # All platforms must succeed before the draft is ready to publish.
       - name: Verify completeness and update package checksums
         env:
@@ -261,4 +270,4 @@ jobs:
           done
           (cd packages && sha256sum *) > SHA256SUMS
           cp SHA256SUMS SHA256SUMS.txt
-          gh release upload "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" SHA256SUMS SHA256SUMS.txt --clobber
+          bash scripts/upload-release-assets.sh SHA256SUMS SHA256SUMS.txt

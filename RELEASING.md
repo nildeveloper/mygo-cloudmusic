@@ -46,12 +46,10 @@ This preserves MyGo's Finder layout and volume icon while ensuring the shipped
 app uses the P12. Both macOS architectures use
 the same certificate. Windows/Linux and the upstream signing path are unchanged.
 
-Use a **new version/tag** for the first signed release. Uploads intentionally
-skip existing asset names, so rerunning an old release will not replace its
-already-published ad hoc packages. `workflow_dispatch` checks out the version's
-tag for application code; it can retry packaging that version after configuring
-the secrets. The signing steps are kept inline so retrying an older tag does not
-depend on a new script existing in that tag.
+Use a **new version/tag** for a new release. The workflow retries individual
+asset uploads while the release is a draft. A rerun can replace assets in that
+draft. `workflow_dispatch` checks out the version's tag and runs its packaging
+steps, so manual retries use the same source and release notes.
 
 ## Upstream release procedure
 
