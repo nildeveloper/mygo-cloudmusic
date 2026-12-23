@@ -72,6 +72,9 @@ type Player struct {
 	instance   uint64 // external instance whose position has actually been applied
 	offEnd     func()
 	loadCancel context.CancelFunc
+	retryTimer *time.Timer
+	retried    bool
+	failed     int // consecutive tracks that exhausted recovery
 
 	lyrics       []lyrics.Line
 	lyricsLoaded bool
@@ -154,6 +157,7 @@ func (p *Player) ended() {
 		return
 	}
 	if p.repeat == RepeatOne {
+		p.retried, p.failed = false, 0
 		p.seekOutput(0, 0)
 		p.out.Play()
 		p.sync()
@@ -190,10 +194,7 @@ func (p *Player) acceptEnd(out *audio.Player, gen int) {
 		if p.track != nil && p.track.Length() > 0 && out.Position()+2*time.Second < p.track.Length() {
 			p.pending = out.Position()
 			p.stop()
-			p.playing = false
-			p.err = "音频提前结束，请重试或切换歌曲"
-			p.errDetails = ""
-			p.sync()
+			p.playbackFailed(errors.New("音频提前结束，请重试或切换歌曲"))
 			return
 		}
 		p.ended()
@@ -406,6 +407,9 @@ func (p *Player) Loading() bool { return p.loading || p.awaiting }
 // Ready reports whether the current track has loaded, to play.
 func (p *Player) Ready() bool { return p.out != nil }
 
+// Retrying reports whether another load is scheduled for the current track.
+func (p *Player) Retrying() bool { return p.retryTimer != nil }
+
 // Err returns why the current track did not play, or "".
 func (p *Player) Err() string { return p.err }
 
@@ -477,7 +481,9 @@ func (p *Player) Next() {
 	at := p.at + 1
 	if at >= len(p.order) {
 		if p.feed != nil {
+			p.gen++
 			p.stop()
+			p.loading = false
 			p.awaitFeed()
 			return
 		}
@@ -527,6 +533,10 @@ func (p *Player) TogglePlay() {
 func (p *Player) togglePlay() {
 	if p.out == nil {
 		switch {
+		case p.Retrying():
+			p.cancelRetry()
+			p.playing = false
+			p.sync()
 		case p.loading:
 			// It plays once loaded, or not.
 			p.playing = !p.playing
@@ -694,6 +704,7 @@ func (p *Player) Levels() ([Bands]float32, bool) {
 }
 
 func (p *Player) stop() {
+	p.cancelRetry()
 	if p.loadCancel != nil {
 		p.loadCancel()
 		p.loadCancel = nil
@@ -720,11 +731,14 @@ func (p *Player) load(at int) {
 	p.loadTrack(at, true, 0)
 }
 
-// loadTrack keeps a failed selection in place so a permission, network or
-// decoder error cannot silently play a different song.
 func (p *Player) loadTrack(at int, play bool, from time.Duration) {
+	p.retried, p.failed = false, 0
+	p.loadAttempt(at, play, from)
+}
+
+func (p *Player) loadAttempt(at int, play bool, from time.Duration) {
 	p.stop()
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	p.loadCancel = cancel
 	source := "local_playback"
 	if p.Control != nil {
@@ -782,13 +796,7 @@ func (p *Player) loadTrack(at int, play bool, from time.Duration) {
 			}
 			p.loading = false
 			if err != nil {
-				p.err = err.Error()
-				var failure *netease.StreamError
-				if errors.As(err, &failure) {
-					p.errDetails = failure.Diagnostic()
-				}
-				p.playing = false
-				p.sync()
+				p.playbackFailed(err)
 				return
 			}
 			p.stream, p.info = s, info

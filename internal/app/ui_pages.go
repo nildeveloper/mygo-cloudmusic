@@ -48,7 +48,11 @@ func (a *app) homePage(c *ui.Context) {
 		if a.profile != nil {
 			hello += "，" + a.profile.Nickname
 		}
-		a.heading(c, hello, fmt.Sprintf("%d月%d日 %s", now.Month(), now.Day(), weekday(now)))
+		date := fmt.Sprintf("%d月%d日 %s", now.Month(), now.Day(), weekday(now))
+		if a.homeLoading && !loading {
+			date += " · 正在刷新…"
+		}
+		a.heading(c, hello, date)
 		if loading {
 			a.homeSkeleton(c, a.pageShimmer(c))
 			return

@@ -57,6 +57,7 @@ func (a *app) signedIn(prof *netease.Profile) {
 	// the listener play their songs is back.
 	a.restoreSession()
 	a.mine, a.saved, a.recPlaylists, a.liked = nil, nil, nil, nil
+	a.daily = nil
 	a.likedPrograms, a.askedPrograms = nil, nil
 	// What the listener may play, and follows, changed: load the pages
 	// again.
@@ -65,8 +66,9 @@ func (a *app) signedIn(prof *netease.Profile) {
 	a.artists, a.albums, a.users, a.podcasts = map[int64]*artistData{}, map[int64]*albumData{}, map[int64]*userData{}, map[int64]*podcastData{}
 	a.podcastTab = &podcastTab{}
 	a.searches = map[route]*searchData{}
-	a.load(a.route)
+	a.homeLoading = false // An older request belongs to the previous session.
 	a.loadHome()
+	a.load(a.route)
 	if prof == nil {
 		return
 	}

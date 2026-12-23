@@ -69,6 +69,8 @@ func (a *app) playbackErrorDetails(c *ui.Context, b ui.Element) {
 		ui.Text(c, message).FontSize(12).TextColor(foreground.Alpha(0.75)).MaxLines(4).Tooltip(message)
 		if a.together.session != nil {
 			ui.Text(c, "重试仅恢复本机，不会暂停好友").FontSize(11).TextColor(foreground.Alpha(0.5))
+		} else if a.pl.Retrying() {
+			ui.Text(c, "即将自动重试，可暂停取消").FontSize(11).TextColor(foreground.Alpha(0.5))
 		}
 		ui.Row(c).Gap(8).Children(func() {
 			if pillButton(c.Key("retry"), nil, "重试播放", a.pal.accent, a.pal.onAccent).
@@ -85,7 +87,7 @@ func (a *app) playbackErrorDetails(c *ui.Context, b ui.Element) {
 }
 
 func (a *app) canRetryPlayback() bool {
-	if a.pl.Err() == "" || a.pl.Loading() {
+	if a.pl.Err() == "" || a.pl.Loading() || a.pl.Retrying() {
 		return false
 	}
 	s := a.together.session

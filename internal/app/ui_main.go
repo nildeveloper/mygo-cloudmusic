@@ -106,8 +106,12 @@ func (a *app) shortcuts(c *ui.Context) {
 // go opens a page, remembering the one before for the back button, and
 // closes Now Playing over it, though it is the page open.
 func (a *app) open(r route) {
+	wasNowPlaying := a.nowPlaying
 	a.nowPlaying = false
 	if r == a.route {
+		if wasNowPlaying && r.page == pageHome {
+			a.freshenHome()
+		}
 		return
 	}
 	a.history, a.forward = append(a.history, a.route), nil
@@ -214,6 +218,10 @@ func (a *app) navItem(c *ui.Context, icon *ui.SVG, label string, r route) {
 	p := a.pal
 	selected := a.route.page == r.page && !a.nowPlaying
 	b := ui.ButtonBase(c.Key(label)).Height(34).PaddingX(10).Gap(10).Radius(8).AlignItems(ui.Center).Justify(ui.Start).FocusRing(false)
+	refresh := selected && r.page == pageHome
+	if refresh {
+		b.Tooltip("再次点击刷新首页")
+	}
 	bg := ui.Transparent
 	switch {
 	case selected:
@@ -231,7 +239,11 @@ func (a *app) navItem(c *ui.Context, icon *ui.SVG, label string, r route) {
 		ui.Text(c, label).FontSize(13.5).FontWeight(500).TextColor(p.text)
 	})
 	if b.Clicked() {
-		a.open(r)
+		if refresh {
+			a.loadHome()
+		} else {
+			a.open(r)
+		}
 	}
 }
 
@@ -401,37 +413,60 @@ func (a *app) centered(c *ui.Context, err string, retry func()) {
 // Loading what the pages show.
 
 func (a *app) loadHome() {
+	if a.homeLoading {
+		return
+	}
 	a.homeLoading, a.homeErr = true, ""
+	a.homeGen++
+	gen := a.homeGen
+	a.homeAt = time.Now()
 	signedIn := a.profile != nil
-	at := time.Now()
 	go func() {
-		featured, err1 := netease.FeaturedPlaylists(30)
-		charts, err2 := netease.Charts()
-		daily, _ := netease.DailySongs()
+		featured, featuredErr := netease.FeaturedPlaylists(30)
+		charts, chartsErr := netease.Charts()
+		daily, dailyErr := netease.DailySongs()
 		var rec []netease.Playlist
+		var recErr error
 		if signedIn {
-			rec, _ = netease.RecommendedPlaylists()
+			rec, recErr = netease.RecommendedPlaylists()
 		}
 		a.post(func() {
-			a.homeLoading = false
-			if err1 != nil && err2 != nil {
-				// Loading the new day's again, what shows stays, to try
-				// once more.
-				if len(a.featured) == 0 && len(a.charts) == 0 {
-					a.homeErr = "无法连接网易云音乐，请检查网络"
-				}
+			if gen != a.homeGen {
 				return
 			}
-			a.featured, a.charts, a.daily, a.recPlaylists = featured, charts, daily, rec
-			a.homeAt = at
+			a.homeLoading = false
+			if featuredErr == nil {
+				a.featured = featured
+			}
+			if chartsErr == nil {
+				a.charts = charts
+			}
+			if dailyErr == nil {
+				a.daily = daily
+			}
+			if recErr == nil {
+				a.recPlaylists = rec
+			}
+			playlistFailed := featuredErr != nil || chartsErr != nil
+			if len(a.featured) == 0 && len(a.charts) == 0 {
+				a.homeErr = "暂时没有首页推荐"
+				if playlistFailed {
+					a.homeErr = "主页加载失败，请稍后重试"
+				}
+			} else if (playlistFailed || signedIn && (dailyErr != nil || recErr != nil)) && a.route.page == pageHome && !a.nowPlaying {
+				a.toast = "部分首页内容刷新失败"
+			}
 		})
 	}()
 }
 
-// freshenHome loads the home page again once NetEase has picked the day's
-// songs anew since it last did: the app may stay open overnight.
+const homeRefreshInterval = 5 * time.Minute
+
+// freshenHome refreshes on return, giving repeated visits a shared cache.
 func (a *app) freshenHome() {
-	if !a.homeLoading && !a.homeAt.IsZero() && dailyRenewed(a.homeAt, time.Now()) {
+	now := time.Now()
+	stale := a.route.page == pageHome && !a.nowPlaying && now.Sub(a.homeAt) >= homeRefreshInterval
+	if !a.homeAt.IsZero() && (stale || dailyRenewed(a.homeAt, now)) {
 		a.loadHome()
 	}
 }

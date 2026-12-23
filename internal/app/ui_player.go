@@ -397,6 +397,8 @@ func (a *app) playerBar(c *ui.Context) {
 					switch {
 					case a.picked.id == tr.ID:
 						sub = a.picked.heard
+					case pl.Retrying():
+						sub = "播放失败 · 即将重试"
 					case pl.Loading():
 						sub = "正在缓冲…"
 					case pl.Err() != "":
